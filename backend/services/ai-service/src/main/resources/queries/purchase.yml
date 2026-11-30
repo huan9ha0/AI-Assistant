@@ -1,0 +1,96 @@
+# 采购域预设查询
+# 注意：dbhub 为单库连接；sku 名称由应用层补全，供应商在同库可直接 JOIN。
+
+- id: purchase_summary
+  category: 采购
+  description: 采购汇总。按时间/状态聚合采购单数与金额，用于回答"采购了多少"这类统计问题。
+  source: purchase_db
+  roles: [SYSTEM_ADMIN, PURCHASE_ADMIN]
+  params:
+    - {name: fromDate, type: date, required: true}
+    - {name: toDate, type: date, required: true}
+    - {name: granularity, type: enum, values: [month, week, day], default: month}
+    - {name: status, type: string, default: '', maxLength: 32, values: [WAITING, PARTIAL, COMPLETED, CANCELLED]}
+    - {name: limit, type: int, default: 100, max: 200}
+  sql: |
+    SELECT
+      CASE :granularity
+        WHEN 'day'  THEN DATE_FORMAT(po.create_time, '%Y-%m-%d')
+        WHEN 'week' THEN DATE_FORMAT(po.create_time, '%x-W%v')
+        ELSE DATE_FORMAT(po.create_time, '%Y-%m')
+      END AS period,
+      po.order_status,
+      COUNT(*) AS order_count,
+      SUM(po.total_amount) AS amount
+    FROM purchase_order po
+    WHERE po.is_deleted = 0
+      AND po.create_time >= :fromDate
+      AND po.create_time < DATE_ADD(:toDate, INTERVAL 1 DAY)
+      AND (:status = '' OR po.order_status = :status)
+    GROUP BY period, po.order_status
+    ORDER BY period ASC
+    LIMIT :limit
+
+- id: purchase_orders
+  category: 采购
+  description: 采购订单列表。按状态/单号/供应商过滤，返回单据头信息。
+  source: purchase_db
+  roles: [SYSTEM_ADMIN, PURCHASE_ADMIN]
+  params:
+    - {name: status, type: string, default: '', maxLength: 32, values: [WAITING, PARTIAL, COMPLETED, CANCELLED]}
+    - {name: keyword, type: string, default: '', maxLength: 64}
+    - {name: limit, type: int, default: 50, max: 200}
+    - {name: offset, type: int, default: 0, max: 100000}
+  sql: |
+    SELECT po.id, po.order_no, po.supplier_id, s.supplier_name, po.total_amount,
+           po.order_status, po.delivery_date, po.create_time
+    FROM purchase_order po
+    JOIN supplier s ON s.id = po.supplier_id
+    WHERE po.is_deleted = 0
+      AND (:status = '' OR po.order_status = :status)
+      AND (:keyword = '' OR po.order_no LIKE CONCAT('%', :keyword, '%')
+           OR s.supplier_name LIKE CONCAT('%', :keyword, '%'))
+    ORDER BY po.create_time DESC, po.id DESC
+    LIMIT :limit OFFSET :offset
+
+- id: purchase_in_transit
+  category: 采购
+  description: 在途采购清单。只统计 WAITING 和 PARTIAL 状态、仍有待入库数量的明细，用于判断在途供给。
+  source: purchase_db
+  roles: [SYSTEM_ADMIN, PURCHASE_ADMIN]
+  enrich: [SKU_INFO]
+  params:
+    - {name: skuId, type: long, default: 0}
+    - {name: limit, type: int, default: 50, max: 200}
+  sql: |
+    SELECT po.order_no, po.supplier_id, s.supplier_name, po.order_status,
+           po.delivery_date, poi.sku_id, poi.quantity,
+           poi.received_quantity, poi.pending_receipt_quantity
+    FROM purchase_order po
+    JOIN supplier s ON s.id = po.supplier_id
+    JOIN purchase_order_item poi ON poi.purchase_order_id = po.id
+    WHERE po.is_deleted = 0
+      AND po.order_status IN ('WAITING', 'PARTIAL')
+      AND poi.pending_receipt_quantity > 0
+      AND (:skuId = 0 OR poi.sku_id = :skuId)
+    ORDER BY po.delivery_date ASC
+    LIMIT :limit
+
+- id: purchase_order_detail
+  category: 采购
+  description: 单笔采购订单明细。按订单号精确查询，返回每个 SKU 的订购、已收、待收数量与单价。
+  source: purchase_db
+  roles: [SYSTEM_ADMIN, PURCHASE_ADMIN]
+  enrich: [SKU_INFO]
+  params:
+    - {name: orderNo, type: string, required: true, maxLength: 64}
+  sql: |
+    SELECT po.order_no, po.order_status, po.total_amount, po.delivery_date, po.create_time,
+           poi.sku_id, poi.quantity, poi.unit_price, poi.subtotal,
+           poi.received_quantity, poi.pending_receipt_quantity
+    FROM purchase_order po
+    JOIN purchase_order_item poi ON poi.purchase_order_id = po.id
+    WHERE po.is_deleted = 0
+      AND po.order_no = :orderNo
+    ORDER BY poi.id
+    LIMIT 200

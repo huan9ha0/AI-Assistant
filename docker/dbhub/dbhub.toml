@@ -1,0 +1,111 @@
+[[sources]]
+id = "catalog_db"
+description = "商品和 SKU 基础数据"
+type = "mysql"
+host = "mysql"
+port = 3306
+database = "catalog_db"
+user = "ai_investigator_ro"
+password = "${AI_INVESTIGATOR_DB_PASSWORD}"
+charset = "utf8mb4"
+query_timeout = 5
+timezone = "+08:00"
+
+[[sources]]
+id = "purchase_db"
+description = "供应商、采购订单和在途采购明细"
+type = "mysql"
+host = "mysql"
+port = 3306
+database = "purchase_db"
+user = "ai_investigator_ro"
+password = "${AI_INVESTIGATOR_DB_PASSWORD}"
+charset = "utf8mb4"
+query_timeout = 5
+timezone = "+08:00"
+
+[[sources]]
+id = "inventory_db"
+description = "仓库、批次、库存、冻结和库存变动数据"
+type = "mysql"
+host = "mysql"
+port = 3306
+database = "inventory_db"
+user = "ai_investigator_ro"
+password = "${AI_INVESTIGATOR_DB_PASSWORD}"
+charset = "utf8mb4"
+query_timeout = 5
+timezone = "+08:00"
+
+[[sources]]
+id = "sales_db"
+description = "销售订单、订单明细与合同"
+type = "mysql"
+host = "mysql"
+port = 3306
+database = "sales_db"
+user = "ai_investigator_ro"
+password = "${AI_INVESTIGATOR_DB_PASSWORD}"
+charset = "utf8mb4"
+query_timeout = 5
+timezone = "+08:00"
+
+[[tools]]
+name = "execute_sql"
+source = "catalog_db"
+readonly = true
+max_rows = 500
+
+[[tools]]
+name = "search_objects"
+source = "catalog_db"
+
+[[tools]]
+name = "execute_sql"
+source = "purchase_db"
+readonly = true
+max_rows = 500
+
+[[tools]]
+name = "search_objects"
+source = "purchase_db"
+
+[[tools]]
+name = "execute_sql"
+source = "inventory_db"
+readonly = true
+max_rows = 500
+
+[[tools]]
+name = "search_objects"
+source = "inventory_db"
+
+[[tools]]
+name = "execute_sql"
+source = "sales_db"
+readonly = true
+max_rows = 500
+
+[[tools]]
+name = "search_objects"
+source = "sales_db"
+
+# 仅用于补全商户名称；不暴露 sys_user 等敏感表
+[[sources]]
+id = "identity_db"
+description = "商户基础信息（只读，仅 merchant 表）"
+type = "mysql"
+host = "mysql"
+port = 3306
+database = "identity_db"
+user = "ai_investigator_ro"
+password = "${AI_INVESTIGATOR_DB_PASSWORD}"
+charset = "utf8mb4"
+query_timeout = 5
+timezone = "+08:00"
+
+[[tools]]
+name = "execute_sql"
+source = "identity_db"
+readonly = true
+max_rows = 500

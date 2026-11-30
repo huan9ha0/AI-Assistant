@@ -1,0 +1,17 @@
+# ai-service 多阶段构建：Maven 编译 -> JRE 运行
+# 仅构建 ai-service 及其依赖的 commons 模块，不构建其余 6 个服务
+
+FROM maven:3.9-eclipse-temurin-17 AS build
+WORKDIR /app
+# settings.xml 放在 /root/.m2 之外：/root/.m2 被 cache mount 覆盖，放在里面会被遮蔽
+COPY docker/maven-settings.xml /opt/maven/settings.xml
+COPY . .
+# --mount=type=cache 让 Maven 依赖缓存跨构建复用，改代码后重构建无需重新下载依赖
+RUN --mount=type=cache,target=/root/.m2 \
+    mvn -q -s /opt/maven/settings.xml -pl backend/services/ai-service -am -DskipTests package
+
+FROM eclipse-temurin:17-jre
+WORKDIR /app
+COPY --from=build /app/backend/services/ai-service/target/*.jar app.jar
+EXPOSE 8103
+ENTRYPOINT ["java", "-jar", "app.jar"]

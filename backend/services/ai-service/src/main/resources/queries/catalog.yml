@@ -1,0 +1,24 @@
+# 商品域预设查询
+
+- id: product_catalog
+  category: 商品
+  description: 商品与 SKU 价格目录。按关键词查询商品名称、SKU 规格、销售单价。
+  source: catalog_db
+  roles: [SYSTEM_ADMIN, PURCHASE_ADMIN, SALES, MERCHANT_USER]
+  params:
+    - {name: keyword, type: string, default: '', maxLength: 64}
+    - {name: limit, type: int, default: 50, max: 200}
+  sql: |
+    SELECT p.product_name, p.unit, s.id AS sku_id, s.sku_code, s.sku_name,
+           s.spec, s.sales_price
+    FROM product_sku s
+    JOIN product p ON p.id = s.product_id
+    WHERE s.is_deleted = 0
+      AND p.is_deleted = 0
+      AND s.is_enabled = 1
+      AND p.is_enabled = 1
+      AND (:keyword = '' OR p.product_name LIKE CONCAT('%', :keyword, '%')
+           OR s.sku_name LIKE CONCAT('%', :keyword, '%')
+           OR s.sku_code LIKE CONCAT('%', :keyword, '%'))
+    ORDER BY p.product_name, s.sku_name
+    LIMIT :limit

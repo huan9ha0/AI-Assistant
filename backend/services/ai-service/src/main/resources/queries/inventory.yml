@@ -1,0 +1,87 @@
+# 库存域预设查询
+# 注意：dbhub 为单库连接；sku 名称由应用层按 sku_id 补全。
+
+- id: inventory_snapshot
+  category: 库存
+  description: 当前库存快照。按仓库/SKU 查询各批次的数量、锁定量、可用量。
+  source: inventory_db
+  roles: [SYSTEM_ADMIN, PURCHASE_ADMIN, SALES]
+  enrich: [SKU_INFO, WAREHOUSE_INFO]
+  params:
+    - {name: skuId, type: long, default: 0}
+    - {name: warehouseId, type: long, default: 0}
+    - {name: onlyAvailable, type: boolean, default: false}
+    - {name: limit, type: int, default: 50, max: 200}
+  sql: |
+    SELECT wi.warehouse_id, wi.sku_id, wi.batch_id,
+           wi.quantity, wi.locked_quantity, wi.available_quantity,
+           wi.min_quantity, wi.max_quantity
+    FROM warehouse_inventory wi
+    WHERE wi.is_deleted = 0
+      AND (:skuId = 0 OR wi.sku_id = :skuId)
+      AND (:warehouseId = 0 OR wi.warehouse_id = :warehouseId)
+      AND (:onlyAvailable = 0 OR wi.available_quantity > 0)
+    ORDER BY wi.available_quantity ASC
+    LIMIT :limit
+
+- id: low_stock_alerts
+  category: 库存
+  description: 低于预警线的库存清单。返回每个仓库-SKU 的可用量与预警下限，以及缺口数量。
+  source: inventory_db
+  roles: [SYSTEM_ADMIN, PURCHASE_ADMIN]
+  enrich: [SKU_INFO, WAREHOUSE_INFO]
+  params:
+    - {name: limit, type: int, default: 50, max: 200}
+  sql: |
+    SELECT wi.warehouse_id, wi.sku_id, wi.available_quantity, wi.min_quantity,
+           (wi.min_quantity - wi.available_quantity) AS shortage
+    FROM warehouse_inventory wi
+    WHERE wi.is_deleted = 0
+      AND wi.min_quantity IS NOT NULL
+      AND wi.available_quantity < wi.min_quantity
+    ORDER BY shortage DESC
+    LIMIT :limit
+
+- id: expiry_alerts
+  category: 库存
+  description: 临期批次清单。默认查 30 天内到期的批次，返回剩余天数和数量。
+  source: inventory_db
+  roles: [SYSTEM_ADMIN, PURCHASE_ADMIN]
+  enrich: [SKU_INFO, WAREHOUSE_INFO]
+  params:
+    - {name: days, type: int, default: 30, max: 365}
+    - {name: limit, type: int, default: 50, max: 200}
+  sql: |
+    SELECT b.sku_id, b.batch_no, b.expiry_date,
+           DATEDIFF(b.expiry_date, CURDATE()) AS days_left,
+           wi.warehouse_id, wi.quantity, wi.available_quantity
+    FROM inventory_batch b
+    JOIN warehouse_inventory wi ON wi.batch_id = b.id AND wi.is_deleted = 0
+    WHERE b.is_deleted = 0
+      AND b.expiry_date IS NOT NULL
+      AND b.expiry_date <= DATE_ADD(CURDATE(), INTERVAL :days DAY)
+    ORDER BY b.expiry_date ASC
+    LIMIT :limit
+
+- id: slow_moving
+  category: 库存
+  description: 呆滞库存清单。返回有库存但近 N 天没有销售出库的仓库-SKU。
+  source: inventory_db
+  roles: [SYSTEM_ADMIN, PURCHASE_ADMIN]
+  enrich: [SKU_INFO, WAREHOUSE_INFO]
+  params:
+    - {name: days, type: int, default: 90, max: 365}
+    - {name: limit, type: int, default: 50, max: 200}
+  sql: |
+    SELECT wi.warehouse_id, wi.sku_id, wi.quantity, wi.available_quantity,
+           (SELECT MAX(il.create_time) FROM inventory_log il
+             WHERE il.warehouse_id = wi.warehouse_id
+               AND il.sku_id = wi.sku_id
+               AND il.change_type = 'SALES_OUT') AS last_outbound
+    FROM warehouse_inventory wi
+    WHERE wi.is_deleted = 0
+      AND wi.available_quantity > 0
+    HAVING last_outbound IS NULL
+        OR last_outbound < DATE_SUB(CURDATE(), INTERVAL :days DAY)
+    ORDER BY wi.available_quantity DESC
+    LIMIT :limit

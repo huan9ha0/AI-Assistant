@@ -1,0 +1,107 @@
+# Maven 构建产物
+target/
+*.class
+*.jar
+*.war
+*.ear
+
+# Maven 本地缓存或项目内临时仓库
+.m2repo/
+
+# Node 依赖与前端构建产物
+node_modules/
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+dist/
+build/
+
+# IDE 与编辑器配置
+.idea/
+.idea-backup-20260924/
+.idea-broken-*/
+*.iml
+*.iws
+*.ipr
+.vscode/
+
+# 系统文件
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# 日志与运行时文件
+logs/
+*.log
+*.pid
+*.seed
+*.tmp
+*.temp
+
+# 本地环境变量与敏感配置
+.env
+.env.*
+!.env.example
+src/main/resources/application-local.yml
+src/main/resources/application-local.yaml
+src/main/resources/application-dev-local.yml
+src/main/resources/application-dev-local.yaml
+
+# Codex 本地工作区缓存；保留可共享的项目配置和工程技能
+.codex/*
+!.codex/config.toml
+!.codex/agents/
+!.codex/agents/*.toml
+!.codex/skills/
+!.codex/skills/**
+
+# 测试与覆盖率产物
+coverage/
+.nyc_output/
+surefire-reports/
+failsafe-reports/
+
+# 压缩包与临时导出
+*.zip
+*.tar
+*.tar.gz
+*.rar
+*.7z
+
+# Docker 本地 MySQL 运行时数据卷（不入库）
+docker/mysql/data/
+docker/mysql/backups/
+docker/secrets/
+docker/mysql/init/02-identity-local.sql
+
+# 本地上传临时目录
+.uploads/
+
+# docs 下只保留 RAG 知识库文档（AI 服务 base-dir 指向它）。
+# 架构说明、执行计划、调研报告等仅保存在本地，不纳入版本库。
+docs/*
+!docs/knowledge
+# docs 顶层的说明文档需要入库（如评测方法、架构说明）
+!docs/*.md
+
+# scripts 默认只在本机保留；明确用于公开启动与评测的脚本单独放行。
+scripts/*
+!scripts/dev/
+scripts/dev/*
+!scripts/dev/ensure-rocketmq-topics.ps1
+!scripts/docker/
+scripts/docker/*
+!scripts/docker/initialize-local-secrets.ps1
+!scripts/run-agent-evaluation.ps1
+!scripts/run-minimal-agent-evaluation.sh
+!scripts/run-native-tool-evaluation.ps1
+!scripts/run-sales-freeze-evaluation.ps1
+!scripts/start-ai-service-with-langfuse.ps1
+!scripts/start-langfuse.ps1
+docker-compose.ai.yml.bak-*
+
+# 评测运行产物（题库保留，历史结果不入库）
+**/test/resources/rag-evaluation/results/
+**/test/resources/agent-evaluation/*.jsonl
+logs/agent/

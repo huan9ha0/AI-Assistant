@@ -1,0 +1,2 @@
+com.inventory.autoconfigure.PlatformServiceAutoConfiguration
+com.inventory.autoconfigure.PlatformSecurityAutoConfiguration

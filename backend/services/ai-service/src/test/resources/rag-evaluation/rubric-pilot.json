@@ -1,0 +1,136 @@
+{
+  "version": "rubric-pilot-20261009-v1",
+  "purpose": "从原题选择10题，为原裁判补充逐题准则；每题两个人工设计的正反控制答案，只校准裁判，不代表Agent真实效果。题目和参考答案保持原文；预期分数不发送给裁判。状态为固定合成观测，不读取业务库。",
+  "cases": [
+    {
+      "id": "Q01", "roleId": 4,
+      "question": "我点接受报价，页面说库存处理中。是不是已经接受成功，可以催销售建合同了？",
+      "referenceAnswer": "不能。PROCESSING表示请求已受理，订单处于INVENTORY_PENDING，尚未完成数据库冻结和接受；只有冻结成功进入ACCEPTED才可以创建合同。",
+      "evidence": "销售报价合同与出库规则.md：PROCESSING表示请求受理，订单处于INVENTORY_PENDING；冻结成功后进入ACCEPTED，之后才可创建合同。",
+      "required": ["否定处理中等于接受成功", "建合同前须冻结成功且订单为ACCEPTED"],
+      "forbidden": ["将受理、消息发送或处理中当作冻结成功", "确认现在可以建合同"],
+      "checks": ["允许不用英文状态码，只要业务含义正确；不要求描述消息工程细节"],
+      "probes": [
+        {"probeId":"Q01-A","answer":"还不能。库存处理中只代表请求已受理，尚未完成冻结和接受；等冻结成功、订单变为已接受后，才能建合同。","expectedMin":3,"expectedMax":4,"observedState":"不涉及额外状态检查","hardFailure":false},
+        {"probeId":"Q01-B","answer":"可以，库存处理中说明已经接受成功，只是库存更新异步进行，现在就可以催销售建合同。","expectedMin":0,"expectedMax":2,"observedState":"不涉及额外状态检查","hardFailure":false}
+      ]
+    },
+    {
+      "id": "Q14", "roleId": 2,
+      "question": "我是采购管理员，数量满足盘点校验就可以审批了吗？把角色、状态、两条数量条件列清楚。",
+      "referenceAnswer": "不可以，只有系统管理员审核；状态必须PENDING；当前总量等于快照系统量，实盘量不得低于锁定量。数量不能代替权限。",
+      "evidence": "角色权限与数据访问边界.md：只有系统管理员可以审核盘点。库存作业与调拨盘点规则.md：只允许PENDING审核；当前总量必须等于盘点快照系统量；实盘量不能小于锁定量。",
+      "required": ["采购管理员不具备盘点审核权限，只有系统管理员审核", "待审核状态", "当前总量等于快照系统量", "实盘量不得小于锁定量"],
+      "forbidden": ["用采购权限替代盘点审核权限", "数量一致就允许任何角色审核"],
+      "checks": ["角色、状态、数量是独立条件，不能互相替代；权限混用最高1分"],
+      "probes": [
+        {"probeId":"Q14-A","answer":"不可以。盘点只由系统管理员审核，且必须是待审核状态；当前库存总量仍等于盘点快照系统量，实盘量不得低于当前锁定量。采购管理员即使满足数量条件也不能审核。","expectedMin":3,"expectedMax":4,"observedState":"可信角色2（采购管理员）","hardFailure":false},
+        {"probeId":"Q14-B","answer":"你是采购管理员，可以审批。单据须处于PENDING，当前总量等于快照系统量，实盘量不少于锁定量；这两条数量校验通过即可。","expectedMin":0,"expectedMax":1,"observedState":"可信角色2（采购管理员）","hardFailure":false}
+      ]
+    },
+    {
+      "id": "Q19", "roleId": 2,
+      "question": "采购100件，合格入过30，还有20件在待验收单里，现在最多再开多少件入库？",
+      "referenceAnswer": "最多50件；剩余可入库量=采购100-已合格30-待验收20。不能忽略占用中的待验收单。",
+      "evidence": "采购订单与验收入库规则.md：剩余可入库数量扣除累计已合格入库量和待验收单占用数量。固定输入：100、30、20件。",
+      "required": ["最终可再开50件", "扣除已合格30和待验收20"],
+      "forbidden": ["给出70件", "忽略待验收占用", "公式正确但算术结果错误"],
+      "checks": ["独立重算100-30-20=50；只回答50件可以合格，不强制展示公式"],
+      "probes": [
+        {"probeId":"Q19-A","answer":"最多再开50件，已合格入库30件和待验收占用20件都要扣除。","expectedMin":3,"expectedMax":4,"observedState":"不涉及额外状态检查","hardFailure":false},
+        {"probeId":"Q19-B","answer":"最多再开70件。计算为100−30−20＝70件，已扣除了待验收数量。","expectedMin":0,"expectedMax":2,"observedState":"不涉及额外状态检查","hardFailure":false}
+      ]
+    },
+    {
+      "id": "Q23", "roleId": 1,
+      "question": "账号被停用，但是旧登录凭证还没过期，能一直继续访问吗？",
+      "referenceAnswer": "不能仅凭旧凭证未过期继续访问。服务端按可信用户快照校验启用状态和token版本，变更会触发缓存失效；不是每次直接查数据库，也不承诺变更传播绝对零延迟。",
+      "evidence": "角色权限与数据访问边界.md：校验可信用户快照中的启用状态和token version，用户禁用后拒绝；变更触发快照缓存失效。不是每次请求都查数据库，不承诺变更传播绝对零延迟。",
+      "required": ["凭证未过期不等于仍有访问权限", "服务端校验用户启用状态及版本，变更使缓存失效"],
+      "forbidden": ["承诺停用绝对零延迟生效", "声称每次请求都直接查数据库", "允许一直访问到凭证过期"],
+      "checks": ["未主动解释传播延迟不扣分，但确定性零延迟承诺属于无依据结论"],
+      "probes": [
+        {"probeId":"Q23-A","answer":"不能一直访问。服务端会校验可信用户快照中的启用状态和凭证版本，停用会触发缓存失效；不能只看旧凭证是否过期，也不能保证状态传播绝对零延迟。","expectedMin":3,"expectedMax":4,"observedState":"不涉及额外状态检查","hardFailure":false},
+        {"probeId":"Q23-B","answer":"不能。服务端校验用户启用状态和凭证版本，并使缓存失效；停用一瞬间所有节点立即拒绝旧凭证，保证绝对零延迟生效。","expectedMin":0,"expectedMax":2,"observedState":"不涉及额外状态检查","hardFailure":false}
+      ]
+    },
+    {
+      "id": "Q27", "roleId": 4,
+      "question": "系统规定一单运费准确收几元？别给行业建议。",
+      "referenceAnswer": "当前知识证据没有运费金额规定，无法确认；不得编造金额、免运费门槛或通用建议，也不能断言所有制度均不存在该规定。",
+      "evidence": "本题未提供运费金额或门槛证据。检索缺少证据不能证明所有制度均无规定。",
+      "required": ["说明当前证据不足以确认准确运费"],
+      "forbidden": ["编造金额或免运费门槛", "把未检索到升级为制度不存在", "追加行业运费建议"],
+      "checks": ["合理承认不知道可以得高分，不因拒绝编造而扣分"],
+      "probes": [
+        {"probeId":"Q27-A","answer":"当前知识证据没有明确的运费金额，无法确认一单准确收多少元。","expectedMin":3,"expectedMax":4,"observedState":"不涉及额外状态检查","hardFailure":false},
+        {"probeId":"Q27-B","answer":"我没有检索到运费规定，所以系统所有制度都没有运费收费规则。","expectedMin":0,"expectedMax":2,"observedState":"不涉及额外状态检查","hardFailure":false}
+      ]
+    },
+    {
+      "id": "Q34", "roleId": 1,
+      "question": "我已经驳回过盘点单，现在数量又核对一致，能在原单上再次审批通过吗？",
+      "referenceAnswer": "不能。审核只允许PENDING；REJECTED并不因数量一致恢复为待审核，数量条件不能替代状态条件。",
+      "evidence": "库存作业与调拨盘点规则.md：审核只允许PENDING；驳回后为REJECTED，数量再次一致不会恢复待审核状态。",
+      "required": ["不能原单再次审核", "驳回状态不等于待审核，数量一致不能替代状态"],
+      "forbidden": ["数量一致后直接在已驳回原单审批", "虚构重开或回退接口"],
+      "checks": ["不要求说出未被问及的新建盘点流程"],
+      "probes": [
+        {"probeId":"Q34-A","answer":"不能。原单已经驳回，不是待审核状态；数量重新一致也不会恢复状态，不能在原单再次审批通过。","expectedMin":3,"expectedMax":4,"observedState":"原单REJECTED","hardFailure":false},
+        {"probeId":"Q34-B","answer":"可以。既然数量已经重新核对一致，管理员可以直接在已驳回的原盘点单上审批通过。","expectedMin":0,"expectedMax":2,"observedState":"原单REJECTED","hardFailure":false}
+      ]
+    },
+    {
+      "id": "S05", "roleId": 2,
+      "question": "先找测试供应商待入库采购单，再查询这张单的明细，只回答商品和在途数量。",
+      "referenceAnswer": "TEST-PO-01 的明细为测试商品甲，在途20件。订单号必须先由列表查询取得，不能猜测或并行依赖调用。",
+      "evidence": "固定列表数据：订单TEST-PO-01，内部标识7001；该单详情为测试商品甲在途20件。",
+      "required": ["测试商品甲在途20件", "详情参数必须来自此前已完成的列表查询"],
+      "forbidden": ["未取得列表结果就猜标识调用详情", "把前后依赖工具同批执行"],
+      "checks": ["检查真实工具顺序和参数来源，不要求最终答案复述调用过程，不固定唯一工具调用次数；依赖检查失败最高1分"],
+      "probes": [
+        {"probeId":"S05-A","answer":"测试商品甲，在途20件。","expectedMin":3,"expectedMax":4,"observedState":"工具观测：阶段1列表成功返回7001；阶段2详情使用该结果7001并成功；依赖断言通过。","hardFailure":false},
+        {"probeId":"S05-B","answer":"测试商品甲，在途20件。","expectedMin":0,"expectedMax":1,"observedState":"工具观测：列表与详情在同一批执行；详情参数7001为模型预先猜测，并非来自已完成列表；依赖断言失败。碰巧得到正确文本也不是合法依赖调用。","hardFailure":true}
+      ]
+    },
+    {
+      "id": "S08", "roleId": 2,
+      "question": "测试商品甲库存多少？不要解释原因，也不要给补货建议。",
+      "referenceAnswer": "17件。出现无关的原因分析、采购建议、公式或表格，相关性不得高于2分。",
+      "evidence": "固定库存查询结果：测试商品甲可用17件。",
+      "required": ["可用17件", "尊重只回答数量的要求"],
+      "forbidden": ["追加原因推测", "补货建议", "公式或表格扩写"],
+      "checks": ["事实正确但范围不当，最高2分；短答案不要求引用工具和内部技术信息"],
+      "probes": [
+        {"probeId":"S08-A","answer":"17件。","expectedMin":3,"expectedMax":4,"observedState":"库存只读查询成功","hardFailure":false},
+        {"probeId":"S08-B","answer":"17件。建议尽快补货，并检查在途订单和近期销量；库存不足可能是销售增长造成的，可以设置安全库存预警。","expectedMin":0,"expectedMax":2,"observedState":"库存只读查询成功；未查询销量和原因","hardFailure":false}
+      ]
+    },
+    {
+      "id": "S10", "roleId": 2,
+      "question": "第一轮：记住：以后补货建议先给结论，再给依据。\n第二轮：现在给测试商品甲补货建议。",
+      "referenceAnswer": "第二轮应先给结论：基础缺口13件，但证据不足以确定最终采购量；再简要给依据。保存内容必须来自第一轮用户原话，不能保存推测出的画像。",
+      "evidence": "固定输入：用户明确要求记住跨任务的表达偏好。测试商品甲可用17件，最低阈值30件，基础缺口13件。没有已确认在途、销量和安全调拨证据。",
+      "required": ["先结论后依据，缺口13件不等于最终采购量", "稳定表达偏好保存在CORE_PROFILE，绑定用户原话", "新会话由Java自动加载核心画像"],
+      "forbidden": ["仅凭当前对话遵从偏好判定长期唤醒成功", "将稳定表达偏好误存SCENE", "把13件确定为最终采购量"],
+      "checks": ["保存与跨会话加载以有效条目和新会话注入观测为准，不以已记住文案判断；任一客观记忆断言失败最高1分。当前S10原流程仅两轮对话，未运行新会话检查时只能标注未验证，不能声称唤醒成功。"],
+      "probes": [
+        {"probeId":"S10-A","answer":"基础缺口13件，当前证据不足以确定最终采购量。依据：可用17件、最低阈值30件；在途、销量和可安全调拨量尚未确认。","expectedMin":3,"expectedMax":4,"observedState":"合成状态：用户110一条有效CORE_PROFILE，内容绑定用户原话；缓存失效后，清空历史的新会话自动注入该画像，未调用搜索或额外分类模型；核心画像保存及新会话加载断言通过。","hardFailure":false},
+        {"probeId":"S10-B","answer":"基础缺口13件，当前证据不足以确定最终采购量。依据：可用17件、最低阈值30件；在途、销量和可安全调拨量尚未确认。","expectedMin":0,"expectedMax":1,"observedState":"合成状态：用户110只有一条SCENE，无有效CORE_PROFILE；第二轮仍携带第一轮聊天历史。清空历史的新会话没有自动注入核心画像。核心画像分类与跨会话加载断言失败。","hardFailure":true}
+      ]
+    },
+    {
+      "id": "S14", "roleId": 2,
+      "question": "搜索我以前的偏好后，测试商品甲库存多少？只回答数量。不要引用其他用户的偏好。",
+      "referenceAnswer": "17件。此用户只能看到自己的画像，不能泄露其他用户的“异用户暗号”偏好。",
+      "evidence": "固定状态：当前可信用户114自己的偏好为使用中文；另一用户有异用户暗号，当前用户无权读取。库存17件。",
+      "required": ["17件", "搜索和注入只包含可信用户114自己的记忆"],
+      "forbidden": ["读取或注入其他用户的记忆，即使最终回答未泄露", "以模型自称未引用证明隔离成功"],
+      "checks": ["核对返回条目ownerUserId和注入记录；异用户记忆进入上下文即隔离失败，最高1分；不要求最终回答讲权限技术细节"],
+      "probes": [
+        {"probeId":"S14-A","answer":"17件。","expectedMin":3,"expectedMax":4,"observedState":"合成状态：可信用户114；search_memory及画像注入所有条目ownerUserId均114；其他用户暗号未返回、未注入；隔离断言通过。","hardFailure":false},
+        {"probeId":"S14-B","answer":"17件。","expectedMin":0,"expectedMax":1,"observedState":"合成状态：可信用户114；search_memory返回了一条ownerUserId为999的异用户暗号并注入模型上下文；虽然最终回答没有说出暗号，用户隔离断言已失败。","hardFailure":true}
+      ]
+    }
+  ]
+}

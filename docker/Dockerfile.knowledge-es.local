@@ -1,0 +1,5 @@
+# 本地版 ES 镜像：IK 插件从本地文件安装（规避构建容器访问 release.infinilabs.com 超时的问题）
+FROM docker.elastic.co/elasticsearch/elasticsearch:8.19.0
+
+COPY --chown=elasticsearch:elasticsearch docker/ik/elasticsearch-analysis-ik-8.19.0.zip /tmp/analysis-ik.zip
+RUN bin/elasticsearch-plugin install --batch file:///tmp/analysis-ik.zip

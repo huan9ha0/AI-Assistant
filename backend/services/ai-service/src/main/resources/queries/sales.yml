@@ -1,0 +1,120 @@
+# 销售域预设查询
+# 注意：dbhub 为单库连接，SQL 内不能跨库 JOIN；merchant 名称由应用层按 merchant_id 补全。
+
+- id: sales_summary
+  category: 销售
+  description: 销售汇总。按时间/客户/状态聚合金额、件数、订单数，用于回答"卖了多少"这类统计问题。
+  source: sales_db
+  roles: [SYSTEM_ADMIN, SALES, MERCHANT_USER]
+  merchantScoped: true
+  ownerColumn: responsible_id
+  enrich: [MERCHANT_INFO]
+  params:
+    - {name: fromDate, type: date, required: true}
+    - {name: toDate, type: date, required: true}
+    - {name: granularity, type: enum, values: [day, week, month], default: day}
+    # 商户与销售的行级过滤已在 WHERE 中强制注入，按商户拆分的只是自己范围内的对象
+    - {name: dimension, type: enum, values: [none, merchant, status], default: none}
+    - {name: limit, type: int, default: 100, max: 200}
+  sql: |
+    SELECT
+      CASE :granularity
+        WHEN 'day'  THEN DATE_FORMAT(so.create_time, '%Y-%m-%d')
+        WHEN 'week' THEN DATE_FORMAT(so.create_time, '%x-W%v')
+        ELSE DATE_FORMAT(so.create_time, '%Y-%m')
+      END AS period,
+      CASE :dimension
+        WHEN 'merchant' THEN CAST(so.merchant_id AS CHAR)
+        WHEN 'status'   THEN so.order_status
+        ELSE ''
+      END AS dimension_value,
+      COUNT(DISTINCT so.id) AS order_count,
+      SUM(soi.quantity)     AS quantity,
+      SUM(soi.subtotal)     AS amount
+    FROM sales_order so
+    JOIN sales_order_item soi ON soi.sales_order_id = so.id
+    WHERE so.is_deleted = 0
+      AND so.order_status <> 'CANCELLED'
+      AND so.create_time >= :fromDate
+      AND so.create_time < DATE_ADD(:toDate, INTERVAL 1 DAY)
+      /* MERCHANT_FILTER */
+      /* OWNER_FILTER */
+    GROUP BY period, dimension_value
+    ORDER BY period ASC, amount DESC
+    LIMIT :limit
+
+- id: sales_orders
+  category: 销售
+  description: 销售订单列表。按状态/客户/单号/日期过滤，返回单据头信息，用于查看具体有哪些订单。
+  source: sales_db
+  roles: [SYSTEM_ADMIN, SALES, MERCHANT_USER]
+  merchantScoped: true
+  ownerColumn: responsible_id
+  enrich: [MERCHANT_INFO]
+  params:
+    - {name: status, type: string, default: '', maxLength: 32, values: [QUOTATION_REQUEST, PENDING_ACCEPT, INVENTORY_PENDING, ACCEPTED, PENDING_SIGN, PREPARING, SHIPPED, SIGNED, COMPLETED, CANCELLED]}
+    - {name: keyword, type: string, default: '', maxLength: 64}
+    # merchantId 只给管理员做「查指定商户」用；商户身份与销售负责人均由服务端上下文强制注入
+    - {name: merchantId, type: long, default: 0, roles: [SYSTEM_ADMIN]}
+    - {name: fromDate, type: date, required: true}
+    - {name: toDate, type: date, required: true}
+    - {name: limit, type: int, default: 50, max: 200}
+    - {name: offset, type: int, default: 0, max: 100000}
+  sql: |
+    SELECT so.id, so.order_no, so.merchant_id, so.total_amount, so.order_status,
+           so.valid_until, so.payment_terms, so.create_time
+    FROM sales_order so
+    WHERE so.is_deleted = 0
+      AND so.create_time >= :fromDate
+      AND so.create_time < DATE_ADD(:toDate, INTERVAL 1 DAY)
+      AND (:status = '' OR so.order_status = :status)
+      AND (:keyword = '' OR so.order_no LIKE CONCAT('%', :keyword, '%'))
+      AND (:merchantId = 0 OR so.merchant_id = :merchantId)
+      /* MERCHANT_FILTER */
+      /* OWNER_FILTER */
+    ORDER BY so.create_time DESC, so.id DESC
+    LIMIT :limit OFFSET :offset
+
+- id: sales_order_detail
+  category: 销售
+  description: 单笔销售订单明细。按订单号精确查询，返回订单下每个 SKU 的数量、单价、小计。
+  source: sales_db
+  roles: [SYSTEM_ADMIN, SALES, MERCHANT_USER]
+  merchantScoped: true
+  ownerColumn: responsible_id
+  enrich: [SKU_INFO]
+  params:
+    - {name: orderNo, type: string, required: true, maxLength: 64}
+  sql: |
+    SELECT so.order_no, so.order_status, so.total_amount, so.create_time,
+           soi.sku_id, soi.quantity, soi.unit_price, soi.subtotal
+    FROM sales_order so
+    JOIN sales_order_item soi ON soi.sales_order_id = so.id
+    WHERE so.is_deleted = 0
+      AND so.order_no = :orderNo
+      /* MERCHANT_FILTER */
+      /* OWNER_FILTER */
+    ORDER BY soi.id
+    LIMIT 200
+
+- id: contract_list
+  category: 销售
+  description: 合同列表。查看合同状态、金额、有效期，用于到期提醒或合同查询。
+  source: sales_db
+  roles: [SYSTEM_ADMIN, SALES]
+  merchantScoped: true
+  ownerColumn: create_user_id
+  enrich: [MERCHANT_INFO]
+  params:
+    - {name: status, type: string, default: '', maxLength: 32, values: [DRAFT, PENDING_CONFIRMATION, EFFECTIVE, REJECTED, EXPIRED, TERMINATED]}
+    - {name: limit, type: int, default: 50, max: 200}
+  sql: |
+    SELECT c.id, c.contract_no, c.merchant_id, c.contract_name, c.total_amount,
+           c.effective_date, c.expiry_date, c.contract_status, c.create_time
+    FROM contract c
+    WHERE c.is_deleted = 0
+      AND (:status = '' OR c.contract_status = :status)
+      /* MERCHANT_FILTER */
+      /* OWNER_FILTER */
+    ORDER BY c.expiry_date ASC
+    LIMIT :limit
