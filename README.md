@@ -24,22 +24,6 @@ Agent 循环（每轮一次模型决策，Java 校验并执行工具）
 
 **表结构不交给模型**。13 个高频问题走人写好的 YAML，只有预设查询表达不了时才允许自定义 SQL，且必须过白名单、禁字段、限扫描行数。
 
-## 代码怎么读
-
-| 想了解 | 看这里 |
-|---|---|
-| 决策循环、预算、并行工具 | `agent/AgentLoopExecutor.java` |
-| 原生工具调用协议校验 | `agent/AgentDecisionService.java` |
-| 工作记忆与证据管理 | `agent/AgentWorkingMemory.java` |
-| 预设查询与角色过滤 | `query/QueryTemplateRegistry.java` |
-| 行级权限注入 | `query/TemplateBinder.java` |
-| 自定义 SQL 守卫 | `query/SqlGuard.java` |
-| 分块策略 | `rag/ingestion/HierarchicalKnowledgeChunker.java` |
-| token 预算压缩 | `memory/SummarizingChatMemory.java` |
-| 评测框架 | `src/test/java/.../evaluation/MinimalAgentEvaluationIT.java` |
-
-13 个预设查询在 `resources/queries/*.yml`，提示词在 `resources/prompts/*.st`，
-两者都不内联在 Java 里。
 
 ## 评测
 
