@@ -82,11 +82,3 @@ curl -X POST http://localhost:8103/api/ai/chat \
 
 设置 `AI_AGENT_TRANSCRIPT=/app/logs/transcript.jsonl` 后，每次模型请求（完整消息与工具清单）、
 模型响应、工具返回值都会逐条写入 JSONL，可直接回放一次完整任务。
-
-默认关闭；写文件失败不影响业务。
-
-## 进一步阅读
-
-- [关键设计决策](docs/design.md) —— 为什么这样做
-- [RAG 分块设计与评测](docs/rag-chunking-evaluation.md)
-- [评测集构造方法](docs/rag-testset-construction.md)
