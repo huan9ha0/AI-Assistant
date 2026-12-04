@@ -1,0 +1,261 @@
+spring:
+  autoconfigure:
+    exclude:
+      - org.springframework.ai.model.openai.autoconfigure.OpenAiAudioSpeechAutoConfiguration
+      - org.springframework.ai.model.openai.autoconfigure.OpenAiAudioTranscriptionAutoConfiguration
+      - org.springframework.ai.model.openai.autoconfigure.OpenAiImageAutoConfiguration
+      - org.springframework.ai.model.openai.autoconfigure.OpenAiModerationAutoConfiguration
+
+  application:
+    name: ai-service
+  profiles:
+    active: ${SPRING_PROFILES_ACTIVE:dev}
+  lifecycle:
+    timeout-per-shutdown-phase: 30s
+
+  datasource:
+    driver-class-name: com.mysql.cj.jdbc.Driver
+    url: ${AI_DB_URL:jdbc:mysql://localhost:3306/ai_db?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai}
+    username: ${AI_DB_USERNAME:ai_user}
+    password: ${AI_DB_PASSWORD:${SERVICE_DB_PASSWORD:}}
+    hikari:
+      maximum-pool-size: ${DB_POOL_SIZE:20}
+
+  data:
+    redis:
+      host: ${REDIS_HOST:localhost}
+      port: ${REDIS_PORT:6380}
+      password: ${REDIS_PASSWORD}
+      database: ${REDIS_DATABASE:0}
+      timeout: 3000ms
+
+  elasticsearch:
+    uris: ${ELASTICSEARCH_URIS:http://localhost:9200}
+    username: ${ELASTICSEARCH_USERNAME:}
+    password: ${ELASTICSEARCH_PASSWORD:}
+
+  ai:
+    retry:
+      # Spring AI 默认会多次重试；高可用隔离层已负责快速失败，禁止放大依赖故障。
+      max-attempts: 1
+    mcp:
+      client:
+        name: inventory-investigation-agent
+        version: 1.0.0
+        type: SYNC
+        request-timeout: ${DBHUB_MCP_REQUEST_TIMEOUT:8s}
+        streamable-http:
+          connections:
+            dbhub:
+              url: ${DBHUB_MCP_URL:http://localhost:8107}
+              endpoint: /mcp
+    vectorstore:
+      elasticsearch:
+        # 索引 mapping 已由部署脚本预建（content 使用 ik_max_word），
+        # 禁止 Spring AI 启动时自动创建/覆盖 schema，避免丢失 IK 分词配置
+        initialize-schema: ${ELASTICSEARCH_INITIALIZE_SCHEMA:false}
+        index-name: ${ELASTICSEARCH_INDEX_NAME:inventory-knowledge}
+        dimensions: ${EMBEDDING_DIMENSIONS:1024}
+        similarity: cosine
+
+    model:
+      chat: deepseek
+      embedding: openai
+    deepseek:
+      api-key: ${DEEPSEEK_API_KEY}
+      chat:
+        options:
+          model: deepseek-v4-flash
+          temperature: 0.2
+          max-tokens: 5096
+    openai:
+      embedding:
+        base-url: https://dashscope.aliyuncs.com/compatible-mode
+        api-key: ${DASHSCOPE_API_KEY}
+        options:
+          model: text-embedding-v4
+          dimensions: 1024
+
+mybatis-plus:
+  configuration:
+    map-underscore-to-camel-case: true
+    log-impl: org.apache.ibatis.logging.nologging.NoLoggingImpl
+  global-config:
+    db-config:
+      id-type: assign_id
+      logic-delete-field: isDeleted
+      logic-delete-value: 1
+      logic-not-delete-value: 0
+  mapper-locations: classpath*:/mapper/**/*.xml
+
+server:
+  port: 8103
+  address: ${SERVER_ADDRESS:127.0.0.1}
+  shutdown: graceful
+  tomcat:
+    mbeanregistry:
+      enabled: true
+
+management:
+  metrics:
+    tags:
+      application: ${spring.application.name}
+    distribution:
+      percentiles-histogram:
+        http.server.requests: true
+  tracing:
+    sampling:
+      probability: ${TRACING_SAMPLING_PROBABILITY:1.0}
+  otlp:
+    tracing:
+      endpoint: ${OTEL_EXPORTER_OTLP_TRACES_ENDPOINT:http://localhost:4318/v1/traces}
+      export:
+        enabled: false
+  endpoints:
+    web:
+      exposure:
+        include: health,info,prometheus,metrics
+  endpoint:
+    health:
+      show-details: never
+      probes:
+        enabled: true
+      group:
+        liveness:
+          include: livenessState
+        readiness:
+          include: readinessState,db,redis
+
+resilience4j:
+  circuitbreaker:
+    instances:
+      aiProvider:
+        sliding-window-type: COUNT_BASED
+        sliding-window-size: 10
+        minimum-number-of-calls: 5
+        failure-rate-threshold: 50
+        wait-duration-in-open-state: 30s
+        permitted-number-of-calls-in-half-open-state: 2
+        automatic-transition-from-open-to-half-open-enabled: true
+      knowledgeSearch:
+        sliding-window-type: COUNT_BASED
+        sliding-window-size: 10
+        minimum-number-of-calls: 5
+        failure-rate-threshold: 50
+        wait-duration-in-open-state: 30s
+        permitted-number-of-calls-in-half-open-state: 2
+        automatic-transition-from-open-to-half-open-enabled: true
+  bulkhead:
+    instances:
+      aiProvider:
+        max-concurrent-calls: 200
+        max-wait-duration: 0ms
+      knowledgeSearch:
+        max-concurrent-calls: 10
+        max-wait-duration: 0ms
+
+availability:
+  ai:
+    # 由 ExternalHttpClientConfig 作用于 Spring AI 的 RestClient/WebClient Builder。
+    connect-timeout: ${AI_CONNECT_TIMEOUT:3s}
+    # 0ms 表示无限响应等待；RAG 问句改写和片段重排允许长时间完成。
+    read-timeout: ${AI_READ_TIMEOUT:30s}
+  elasticsearch:
+    # Step 2 注入 KnowledgeElasticsearchConfig 的专用 RestClient，配置由环境变量可覆盖。
+    connect-timeout: ${ELASTICSEARCH_CONNECT_TIMEOUT:3s}
+    socket-timeout: ${ELASTICSEARCH_SOCKET_TIMEOUT:10s}
+    connection-request-timeout: ${ELASTICSEARCH_CONNECTION_REQUEST_TIMEOUT:1s}
+
+logging:
+  file:
+    path: ${LOG_PATH:logs}
+
+security:
+  cors:
+    # 多个来源使用英文逗号分隔，生产环境必须显式配置可信前端域名
+    allowed-origins: ${CORS_ALLOWED_ORIGINS:http://localhost:5173}
+
+ai:
+  langfuse:
+    # 仅开启连接，正文采集仍需管理员在聊天页开启十分钟窗口。
+    enabled: ${LANGFUSE_ENABLED:false}
+    base-url: ${LANGFUSE_BASE_URL:http://localhost:3001}
+    public-key: ${LANGFUSE_PUBLIC_KEY:}
+    secret-key: ${LANGFUSE_SECRET_KEY:}
+    project-id: ${LANGFUSE_PROJECT_ID:inventory-ai}
+  admission:
+    # Redis 仅保存 available(String) 和 users(Set)，服务宕机残留需人工核查后恢复。
+    scope: ${AI_ADMISSION_SCOPE:inventory}
+    capacity: ${AI_ADMISSION_CAPACITY:200}
+    # 统一主 Agent 请求只申请一次容量，内部由模型按需调用 RAG、业务 Tool 或调查 Agent。
+    agent-weight: ${AI_ADMISSION_AGENT_WEIGHT:3}
+  agent-loop:
+    # 主 Agent 与调查 Agent 使用同一个显式循环，但分别限制最大决策步数。
+    main-max-steps: ${AI_AGENT_MAIN_MAX_STEPS:30}
+    max-total-decisions: ${AI_AGENT_MAX_TOTAL_DECISIONS:30}
+    max-tool-calls: ${AI_AGENT_MAX_TOOL_CALLS:30}
+    task-timeout-millis: ${AI_AGENT_TASK_TIMEOUT_MILLIS:60000}
+    parallel-tool-timeout-millis: ${AI_AGENT_PARALLEL_TOOL_TIMEOUT_MILLIS:4500}
+    max-investigation-delegations: ${AI_AGENT_MAX_INVESTIGATION_DELEGATIONS:2}
+    max-conversation-characters: ${AI_AGENT_MAX_CONVERSATION_CHARACTERS:3000}
+    max-working-memory-characters: ${AI_AGENT_MAX_WORKING_MEMORY_CHARACTERS:2000}
+    max-tool-result-characters: ${AI_AGENT_MAX_TOOL_RESULT_CHARACTERS:20000}
+    max-evidence-characters: ${AI_AGENT_MAX_EVIDENCE_CHARACTERS:240000}
+  memory:
+    key-prefix: ai:memory
+    # 上下文 token 预算，超出后压缩旧消息为摘要
+    max-tokens: 8000
+    # 压缩后保留的最近 token 数，这段维持原文
+    keep-recent-tokens: 2000
+    # 消息条数硬上限，仅防单个 Redis key 膨胀
+    hard-max-messages: 200
+    # 会话记忆过期时间，写入或刷新时续期
+    ttl: 1d
+    # 摘要文本最大字符数，超出截断
+    summary-max-characters: 800
+knowledge:
+  parsing:
+    allowed-media-types:
+      - text/markdown
+      - text/plain
+      - application/pdf
+      - application/msword
+      - application/vnd.openxmlformats-officedocument.wordprocessingml.document
+    max-file-size: 20MB
+    max-processing-time: 30s
+    max-blocks: 10000
+    max-characters: 5000000
+    repeated-margin-frequency: 0.6
+  ingestion:
+    base-dir: docs/knowledge
+    batch-size: 64
+    # Embedding API 单次请求上限（DashScope text-embedding-v4 硬限制为 10，留余量取 8）
+    embedding-batch-size: 8
+    semantic-min-characters: 1200
+    semantic-similarity-threshold: 0.72
+    semantic-drop-threshold: 0.12
+    token-limit: 700
+    min-chunk-characters: 160
+    max-chunks-per-document: 20000
+  search:
+    index-name: ${ELASTICSEARCH_INDEX_NAME:inventory-knowledge}
+    analyzer: ik_max_word
+    bm25-top-k: 8
+    vector-top-k: 8
+    per-query-top-k: 8
+    merge-top-k: 10
+    rrf-k: 60
+    query-variants: 2
+    # 多路检索并行线程数
+    parallel-queries: 4
+    vector-similarity-threshold: 0.6
+  rerank:
+    # qwen3-rerank 仅在百炼 MaaS 业务空间网关提供（经典 dashscope.aliyuncs.com 不支持），
+    # base-url 形如 https://{业务空间ID}.cn-beijing.maas.aliyuncs.com，不写路径。
+    base-url: ${DASHSCOPE_RERANK_BASE_URL:}
+    model: ${RERANK_MODEL:qwen3-rerank}
+    api-key: ${DASHSCOPE_API_KEY}
+
+internal:
+  auth:
+    token: ${INTERNAL_CALL_SECRET}

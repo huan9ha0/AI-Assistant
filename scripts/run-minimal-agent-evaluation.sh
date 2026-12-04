@@ -19,7 +19,7 @@ data-check 只读复核现有 MySQL 快照与角色。运行前启动本项目 m
 环境变量：DEEPSEEK_API_KEY（run、analysis-run 和 context-run 需要，不写入报告或日志）。
 EVAL_MAX_TURN_MS / EVAL_MAX_TURN_TOKENS 可覆盖每轮 Agent 预算，初值为 15000 毫秒 / 30000 Token。
 每道语义题最多增加两次裁判请求，确定性答案只评路径。报告位于
-backend/services/ai-service/target/minimal-agent-evaluation/<run-id>/report.md。
+backend/ai-service/target/minimal-agent-evaluation/<run-id>/report.md。
 人工校准时先按 0–2 独立填写任务分与路径分，再比较裁判建议并记录分歧。
 EOF
 }
@@ -46,15 +46,17 @@ if [[ ( "$mode" == "run" || "$mode" == "context-run" || "$mode" == "analysis-run
 [[ "$run_id" != "." && "$run_id" != ".." && "$run_id" != *"/"* && "$run_id" != *".."* ]] || { echo "错误：run-id 不合法" >&2; exit 2; }
 
 repo_root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+compose=(docker compose -f "$repo_root/infra/compose.yaml")
+if [[ -f "$repo_root/.env" ]]; then compose+=(--env-file "$repo_root/.env"); fi
 if [[ "$mode" == "data-check" ]]; then
   [[ -z "$case_ids" && "$judge" == false ]] || { echo "data-check 校验全部快照，不使用裁判" >&2; exit 2; }
-  data="$repo_root/backend/services/ai-service/src/test/resources/agent-evaluation"
+  data="$repo_root/backend/ai-service/src/test/resources/agent-evaluation"
   tmp=$(mktemp)
   trap 'rm -f "$tmp"' EXIT
-  compose=(docker compose -f "$repo_root/docker-compose.ai.yml" exec -T mysql)
-  "${compose[@]}" sh -c 'MYSQL_PWD="$AI_INVESTIGATOR_DB_PASSWORD" exec mysql --default-character-set=utf8mb4 -uai_investigator_ro -BN' < "$data/snapshot.sql" > "$tmp"
+  compose_mysql=("${compose[@]}" exec -T mysql)
+  "${compose_mysql[@]}" sh -c 'MYSQL_PWD="$AI_INVESTIGATOR_DB_PASSWORD" exec mysql --default-character-set=utf8mb4 -uai_investigator_ro -BN' < "$data/snapshot.sql" > "$tmp"
   diff -u "$data/snapshot.expected" "$tmp"
-  "${compose[@]}" sh -c 'MYSQL_PWD="$SERVICE_DB_PASSWORD" exec mysql -uidentity_user -BN' < "$data/identities.sql" > "$tmp"
+  "${compose_mysql[@]}" sh -c 'MYSQL_PWD="$SERVICE_DB_PASSWORD" exec mysql -uidentity_user -BN' < "$data/identities.sql" > "$tmp"
   diff -u "$data/identities.expected" "$tmp"
   echo "业务数据和身份快照均与数据库一致"
   exit 0
@@ -70,7 +72,7 @@ if [[ "$mode" == "run" || "$mode" == "analysis-run" ]]; then
 fi
 if [[ "$mode" == "analysis-check" || "$mode" == "analysis-run" ]]; then
   export AGENT_EVAL_DB_PASSWORD
-  AGENT_EVAL_DB_PASSWORD=$(docker compose -f "$repo_root/docker-compose.ai.yml" exec -T mysql \
+  AGENT_EVAL_DB_PASSWORD=$("${compose[@]}" exec -T mysql \
     sh -c 'printf %s "$AI_INVESTIGATOR_DB_PASSWORD"')
   [[ -n "$AGENT_EVAL_DB_PASSWORD" ]] || { echo "缺少项目数据库只读账号密码" >&2; exit 2; }
 fi
@@ -78,7 +80,7 @@ if [[ "$mode" == "analysis-check" ]]; then
   props=("-Dtest=AnalysisExamplesTest" "-Dminimal.agent.analysis.local=true")
 fi
 
-docker_args=(run --rm -e MAVEN_CONFIG=/tmp/maven -e SPRING_CLOUD_NACOS_DISCOVERY_ENABLED=false
+docker_args=(run --rm -e MAVEN_CONFIG=/tmp/maven
   -e "HOST_UID=$(id -u)" -e "HOST_GID=$(id -g)"
   -v "${repo_root}:/workspace" -v ai-m2:/tmp/maven -w /workspace
 )
@@ -105,6 +107,6 @@ docker_args+=(
   maven:3.9-eclipse-temurin-17 sh -c
   'mvn -B -Dmaven.repo.local=/tmp/maven/repository "$@"; status=$?; find /workspace/backend -type d -name target -prune -exec chown -R "${HOST_UID}:${HOST_GID}" {} + 2>/dev/null || true; exit "$status"'
   eval)
-docker_args+=("-pl" "backend/services/ai-service" "-am" "test" "-Dsurefire.failIfNoSpecifiedTests=false" "${props[@]}")
+docker_args+=("-pl" "backend/ai-service" "-am" "test" "-Dsurefire.failIfNoSpecifiedTests=false" "${props[@]}")
 echo "在 Docker 中运行最小 Agent 评测：模式=${mode}，run-id=${run_id}"
 docker "${docker_args[@]}"

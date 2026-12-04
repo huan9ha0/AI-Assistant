@@ -80,27 +80,17 @@ demo-data/identity-local.sql
 # 本地上传临时目录
 .uploads/
 
-# docs 下只保留 RAG 知识库文档（AI 服务 base-dir 指向它）。
-# 架构说明、执行计划、调研报告等仅保存在本地，不纳入版本库。
+# 只跟踪公开 Markdown 说明和用于 RAG 的知识库文档。
 docs/*
 !docs/knowledge
 # docs 顶层的说明文档需要入库（如评测方法、架构说明）
 !docs/*.md
 
-# scripts 默认只在本机保留；明确用于公开启动与评测的脚本单独放行。
+# 公开脚本只保留可复现的最小 Agent 评测；本地运维脚本不入库。
 scripts/*
-!scripts/dev/
-scripts/dev/*
-!scripts/dev/ensure-rocketmq-topics.ps1
-!scripts/docker/
-scripts/docker/*
-!scripts/docker/initialize-local-secrets.ps1
-!scripts/run-agent-evaluation.ps1
 !scripts/run-minimal-agent-evaluation.sh
-!scripts/run-native-tool-evaluation.ps1
-!scripts/run-sales-freeze-evaluation.ps1
-!scripts/start-ai-service-with-langfuse.ps1
-!scripts/start-langfuse.ps1
+/infra/compose.override.yaml
+/docker/
 docker-compose.ai.yml.bak-*
 
 # 评测运行产物（题库保留，历史结果不入库）

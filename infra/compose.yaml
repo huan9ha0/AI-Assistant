@@ -1,0 +1,335 @@
+# 本地演示：默认仅启动中间件；显式启动 ai-service 才运行应用。
+name: inventory-ai
+
+services:
+  mysql:
+    image: mysql:8.0
+    restart: "on-failure:5"
+    environment:
+      MYSQL_ROOT_PASSWORD: ${DB_PASSWORD}
+      SERVICE_DB_PASSWORD: ${SERVICE_DB_PASSWORD}
+      AI_INVESTIGATOR_DB_PASSWORD: ${AI_INVESTIGATOR_DB_PASSWORD}
+      MYSQL_ROOT_HOST: "%"
+      TZ: Asia/Shanghai
+    ports:
+      - "127.0.0.1:3306:3306"
+    volumes:
+      - mysql-data:/var/lib/mysql
+      # 只挂载首次初始化需要的脚本；演示数据由使用者手动导入。
+      - ../demo-data/mysql-init/01-create-service-databases.sh:/docker-entrypoint-initdb.d/01-create-service-databases.sh:ro
+      - ../demo-data/schema.sql:/docker-entrypoint-initdb.d/02-schema.sql:ro
+      - ../demo-data/mysql-init/07-grant-ai-investigator-readonly.sh:/docker-entrypoint-initdb.d/07-grant-ai-investigator-readonly.sh:ro
+    command:
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_0900_ai_ci
+      # 忽略客户端握手请求的字符集，强制 utf8mb4；否则 mysql2 等驱动按 latin1 解码导致中文乱码
+      - --skip-character-set-client-handshake
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -uroot -p\"$$MYSQL_ROOT_PASSWORD\""]
+      interval: 10s
+      timeout: 5s
+      retries: 15
+      start_period: 45s
+    networks: [ai-net]
+
+  redis:
+    image: redis:7.4-alpine
+    restart: "on-failure:5"
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD}
+    command: ["sh", "-c", "exec redis-server --appendonly yes --requirepass \"$$REDIS_PASSWORD\""]
+    ports:
+      - "127.0.0.1:6380:6379"
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli --no-auth-warning -a \"$$REDIS_PASSWORD\" ping | grep -q PONG"]
+      interval: 10s
+      timeout: 3s
+      retries: 12
+      start_period: 10s
+    networks: [ai-net]
+
+  elasticsearch:
+    build:
+      context: .
+      args:
+        IK_PLUGIN_URL: ${IK_PLUGIN_URL:-https://get.infini.cloud/elasticsearch/analysis-ik/8.19.0}
+      dockerfile_inline: |
+        FROM docker.elastic.co/elasticsearch/elasticsearch:8.19.0
+        ARG IK_PLUGIN_URL
+        RUN curl -fsSL --retry 3 --connect-timeout 15 --max-time 120 "$$IK_PLUGIN_URL" -o /tmp/analysis-ik.zip \
+         && echo "bcacbcea8dab5555cc8ad4bc59c0403cd583ed1ee169b7764e5bbb81464c7673  /tmp/analysis-ik.zip" | sha256sum -c - \
+         && bin/elasticsearch-plugin install --batch file:///tmp/analysis-ik.zip \
+         && rm /tmp/analysis-ik.zip
+    image: inventory-knowledge-elasticsearch:phase1
+    restart: "on-failure:5"
+    environment:
+      discovery.type: single-node
+      xpack.security.enabled: "false"
+      ES_JAVA_OPTS: "-Xms768m -Xmx768m"
+    ports:
+      - "127.0.0.1:9200:9200"
+    volumes:
+      - elasticsearch-data:/usr/share/elasticsearch/data
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS 'http://127.0.0.1:9200/_cluster/health?wait_for_status=yellow&timeout=1s' >/dev/null"]
+      interval: 15s
+      timeout: 5s
+      retries: 15
+      start_period: 60s
+    networks: [ai-net]
+    mem_limit: 1536m
+
+  dbhub:
+    image: bytebase/dbhub:2.1.0
+    restart: "on-failure:5"
+    init: true
+    command: ["--transport", "http", "--host", "0.0.0.0", "--port", "8080", "--config", "/app/dbhub.toml"]
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8080/healthz').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
+      interval: 5s
+      timeout: 3s
+      retries: 15
+    environment:
+      AI_INVESTIGATOR_DB_PASSWORD: ${AI_INVESTIGATOR_DB_PASSWORD}
+      # dbhub 默认只接受 loopback 的 Host 头（防 DNS rebinding），容器间以服务名访问需显式放行
+      DBHUB_ALLOWED_HOSTS: dbhub,localhost,127.0.0.1
+    ports:
+      - "127.0.0.1:8107:8080"
+    configs:
+      - source: dbhub
+        target: /app/dbhub.toml
+    depends_on:
+      mysql:
+        condition: service_healthy
+    networks: [ai-net]
+
+  ai-service:
+    profiles: [app]
+    build:
+      context: ..
+      dockerfile: backend/Dockerfile
+    image: inventory-ai-service:dev
+    restart: "on-failure:5"
+    ports:
+      - "127.0.0.1:8103:8103"
+    networks: [ai-net]
+    environment:
+      SERVER_ADDRESS: 0.0.0.0
+      AI_DB_URL: jdbc:mysql://mysql:3306/ai_db?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai
+      AI_DB_USERNAME: ai_user
+      AI_DB_PASSWORD: ${SERVICE_DB_PASSWORD}
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      REDIS_PASSWORD: ${REDIS_PASSWORD}
+      ELASTICSEARCH_URIS: http://elasticsearch:9200
+      ELASTICSEARCH_INDEX_NAME: ${ELASTICSEARCH_INDEX_NAME:-inventory-knowledge}
+      DBHUB_MCP_URL: http://dbhub:8080
+      DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY:-}
+      DASHSCOPE_API_KEY: ${DASHSCOPE_API_KEY:-}
+      DASHSCOPE_RERANK_BASE_URL: ${DASHSCOPE_RERANK_BASE_URL:-}
+      INTERNAL_CALL_SECRET: ${INTERNAL_CALL_SECRET}
+      # 调查 Agent 需多轮模型调用 + 多次 MCP 查询，30s 默认值偏紧
+      AI_READ_TIMEOUT: 90s
+      AI_AGENT_TASK_TIMEOUT_MILLIS: 300000
+      TRACING_SAMPLING_PROBABILITY: "0"
+      # 打开后把每次模型请求/响应与工具调用逐条写入 /app/logs/transcript.jsonl
+      AI_AGENT_TRANSCRIPT: ${AI_AGENT_TRANSCRIPT:-}
+    volumes:
+      # 知识库文档：RAG 重建索引时扫描 docs/knowledge
+      - ../docs/knowledge:/app/docs/knowledge:ro
+      # 轨迹落盘目录，方便在宿主机直接查看
+      - ../logs/agent:/app/logs
+    depends_on:
+      mysql:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      elasticsearch:
+        condition: service_healthy
+      dbhub:
+        condition: service_healthy
+      es-init:
+        condition: service_completed_successfully
+
+  # 一次性任务：预建 RAG 知识索引，保留 IK mapping。
+  es-init:
+    image: docker.elastic.co/elasticsearch/elasticsearch:8.19.0
+    entrypoint: ["sh", "/scripts/create-es-index.sh"]
+    environment:
+      ES_URL: http://elasticsearch:9200
+      ELASTICSEARCH_INDEX_NAME: ${ELASTICSEARCH_INDEX_NAME:-inventory-knowledge}
+    configs:
+      - source: es-index-init
+        target: /scripts/create-es-index.sh
+    depends_on:
+      elasticsearch:
+        condition: service_healthy
+    restart: "no"
+    networks: [ai-net]
+
+networks:
+  ai-net:
+    name: inventory-ai-net
+    driver: bridge
+
+volumes:
+  mysql-data:
+  elasticsearch-data:
+
+configs:
+  dbhub:
+    content: |
+      [[sources]]
+      id = "catalog_db"
+      description = "商品和 SKU 基础数据"
+      type = "mysql"
+      host = "mysql"
+      port = 3306
+      database = "catalog_db"
+      user = "ai_investigator_ro"
+      password = "$${AI_INVESTIGATOR_DB_PASSWORD}"
+      charset = "utf8mb4"
+      query_timeout = 5
+      timezone = "+08:00"
+
+      [[sources]]
+      id = "purchase_db"
+      description = "供应商、采购订单和在途采购明细"
+      type = "mysql"
+      host = "mysql"
+      port = 3306
+      database = "purchase_db"
+      user = "ai_investigator_ro"
+      password = "$${AI_INVESTIGATOR_DB_PASSWORD}"
+      charset = "utf8mb4"
+      query_timeout = 5
+      timezone = "+08:00"
+
+      [[sources]]
+      id = "inventory_db"
+      description = "仓库、批次、库存、冻结和库存变动数据"
+      type = "mysql"
+      host = "mysql"
+      port = 3306
+      database = "inventory_db"
+      user = "ai_investigator_ro"
+      password = "$${AI_INVESTIGATOR_DB_PASSWORD}"
+      charset = "utf8mb4"
+      query_timeout = 5
+      timezone = "+08:00"
+
+      [[sources]]
+      id = "sales_db"
+      description = "销售订单、订单明细与合同"
+      type = "mysql"
+      host = "mysql"
+      port = 3306
+      database = "sales_db"
+      user = "ai_investigator_ro"
+      password = "$${AI_INVESTIGATOR_DB_PASSWORD}"
+      charset = "utf8mb4"
+      query_timeout = 5
+      timezone = "+08:00"
+
+      [[tools]]
+      name = "execute_sql"
+      source = "catalog_db"
+      readonly = true
+      max_rows = 500
+
+      [[tools]]
+      name = "search_objects"
+      source = "catalog_db"
+
+      [[tools]]
+      name = "execute_sql"
+      source = "purchase_db"
+      readonly = true
+      max_rows = 500
+
+      [[tools]]
+      name = "search_objects"
+      source = "purchase_db"
+
+      [[tools]]
+      name = "execute_sql"
+      source = "inventory_db"
+      readonly = true
+      max_rows = 500
+
+      [[tools]]
+      name = "search_objects"
+      source = "inventory_db"
+
+      [[tools]]
+      name = "execute_sql"
+      source = "sales_db"
+      readonly = true
+      max_rows = 500
+
+      [[tools]]
+      name = "search_objects"
+      source = "sales_db"
+
+      # 仅用于补全商户名称；不暴露 sys_user 等敏感表
+      [[sources]]
+      id = "identity_db"
+      description = "商户基础信息（只读，仅 merchant 表）"
+      type = "mysql"
+      host = "mysql"
+      port = 3306
+      database = "identity_db"
+      user = "ai_investigator_ro"
+      password = "$${AI_INVESTIGATOR_DB_PASSWORD}"
+      charset = "utf8mb4"
+      query_timeout = 5
+      timezone = "+08:00"
+
+      [[tools]]
+      name = "execute_sql"
+      source = "identity_db"
+      readonly = true
+      max_rows = 500
+  es-index-init:
+    content: |
+      #!/bin/sh
+      set -eu
+
+      # Compose 等待 Elasticsearch 健康后再执行。只有 HTTP 404 才表示需要创建。
+      index_url="$${ES_URL}/$${ELASTICSEARCH_INDEX_NAME}"
+      status=$$(curl -sS --max-time 15 -o /dev/null -w '%{http_code}' "$$index_url")
+      case "$$status" in
+        200) echo "索引已存在：$${ELASTICSEARCH_INDEX_NAME}" ;;
+        404)
+          echo "创建索引：$${ELASTICSEARCH_INDEX_NAME}"
+          curl -fsS --max-time 60 -X PUT "$$index_url" -H 'Content-Type: application/json' -d @- <<'JSON'
+      {
+        "mappings": {
+          "properties": {
+            "content": {
+              "type": "text",
+              "analyzer": "ik_max_word",
+              "search_analyzer": "ik_smart"
+            },
+            "embedding": {
+              "type": "dense_vector",
+              "dims": 1024,
+              "index": true,
+              "similarity": "cosine"
+            },
+            "metadata": {
+              "type": "object",
+              "dynamic": true
+            }
+          }
+        }
+      }
+      JSON
+          ;;
+        *) echo "检查 Elasticsearch 索引失败：HTTP $$status" >&2; exit 1 ;;
+      esac
+
+      # 对已有索引也验证 IK 可用，curl 直接返回失败状态。
+      curl -fsS --max-time 15 -X POST "$$index_url/_analyze" -H 'Content-Type: application/json' \
+        -d '{"analyzer":"ik_max_word","text":"库存调拨盘点规则"}'
+      echo

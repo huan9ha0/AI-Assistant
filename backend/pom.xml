@@ -14,6 +14,6 @@
     <name>inventory-backend</name>
     <modules>
         <module>commons</module>
-        <module>services</module>
+        <module>ai-service</module>
     </modules>
 </project>
