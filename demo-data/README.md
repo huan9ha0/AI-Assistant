@@ -1,9 +1,10 @@
 # 演示数据
 
-这里的 SQL 只做两件事：**建业务库表结构**、**灌一套最小演示数据**。
+- [`schema.sql`](schema.sql)：当前业务表、查询索引和固定角色。只在 MySQL 的空数据卷首次启动时自动执行。数据库与账号由 Compose 的初始化脚本创建。
+- [`seed.sql`](seed.sql)：可选的演示账号和样本数据，不会自动导入；按照[快速开始](../README.md#跑起来)在新建的本地演示库里导入一次。已有数据卷不会重新初始化；不要把这两个 SQL 当作旧库升级脚本。
+- [`identity-local.sql.example`](identity-local.sql.example)：可选本地账号模板，不会自动执行；只在需要时按文件注释操作。
 
-与 AI 助手代码无关。AI 侧只通过 MCP 以只读账号 `ai_investigator_ro` 访问，
-授权精确到表（见 `02-identity.sql` 之后的授权脚本），`sys_user`、幂等表、MQ 表都不在授权内。
+AI 助手通过 MCP 使用 `ai_investigator_ro` 查询；[权限脚本](mysql-init/07-grant-ai-investigator-readonly.sh)在建表后运行，仍然只授予指定表的 `SELECT`，不包括 `sys_user`、幂等表或 MQ 表。
 
 数据规模：
 

@@ -74,6 +74,8 @@ docker/mysql/data/
 docker/mysql/backups/
 docker/secrets/
 docker/mysql/init/02-identity-local.sql
+demo-data/mysql-init/02-identity-local.sql
+demo-data/identity-local.sql
 
 # 本地上传临时目录
 .uploads/

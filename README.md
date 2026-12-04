@@ -45,13 +45,21 @@ scripts/run-minimal-agent-evaluation.sh run --judge    # 真实模型
 
 ## 跑起来
 
-需要 Docker。演示数据（4 商户 / 16 SKU / 4 仓库 / 12 采购单 / 24 销售单）
-由 `docker/mysql/init/` 在首次启动时导入，与 AI 部分无关，只是让查询有数据可查。
+需要 Docker Compose。MySQL 在空数据卷首次启动时执行 [schema.sql](demo-data/schema.sql)。如需跟着下方示例体验查询，先手动导入 [seed.sql](demo-data/seed.sql)；只在新建的本地演示库中执行一次。
 
 ```bash
-cp .env.example .env    # 填 DB_PASSWORD / REDIS_PASSWORD / INTERNAL_CALL_SECRET /
-                        #    DEEPSEEK_API_KEY / DASHSCOPE_API_KEY
+cp .env.example .env
+# 配置 DB_PASSWORD、SERVICE_DB_PASSWORD、AI_INVESTIGATOR_DB_PASSWORD、
+# REDIS_PASSWORD、INTERNAL_CALL_SECRET、DEEPSEEK_API_KEY 和 DASHSCOPE_API_KEY。
+docker compose -f docker-compose.ai.yml up -d --wait mysql
+
+# 可选：为本地演示导入样本；已有数据的库跳过。
+docker compose -f docker-compose.ai.yml exec -T mysql \
+  sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysql --default-character-set=utf8mb4 -uroot' \
+  < demo-data/seed.sql
+
 docker compose -f docker-compose.ai.yml up -d
+# 执行下方 curl 前，在当前终端设置 INTERNAL_CALL_SECRET（与 .env 一致）。
 
 curl -X POST http://localhost:8103/api/ai/chat \
   -H 'Content-Type: application/json' \

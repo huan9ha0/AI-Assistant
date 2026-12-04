@@ -1,5 +1,5 @@
--- 本文件不会被 Docker MySQL 自动执行。
--- 复制为 02-identity-local.sql（已被 Git 忽略）后，仅在本机填写自己的 BCrypt 哈希。
+-- 本文件不会被自动执行。复制为 demo-data/identity-local.sql（已被 Git 忽略），
+-- 仅在本机填写自己的 BCrypt 哈希，并在已有表结构的测试库中手动导入。
 -- 可通过应用注册或密码编码工具生成哈希；不要把明文密码或实际哈希提交到仓库。
 USE identity_db;
 

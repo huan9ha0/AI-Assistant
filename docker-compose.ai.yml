@@ -37,7 +37,10 @@ services:
       - "127.0.0.1:3306:3306"
     volumes:
       - mysql-data:/var/lib/mysql
-      - ./demo-data/mysql-init:/docker-entrypoint-initdb.d:ro
+      # 只挂载首次初始化需要的脚本；演示数据由使用者手动导入。
+      - ./demo-data/mysql-init/01-create-service-databases.sh:/docker-entrypoint-initdb.d/01-create-service-databases.sh:ro
+      - ./demo-data/schema.sql:/docker-entrypoint-initdb.d/02-schema.sql:ro
+      - ./demo-data/mysql-init/07-grant-ai-investigator-readonly.sh:/docker-entrypoint-initdb.d/07-grant-ai-investigator-readonly.sh:ro
     command:
       - --character-set-server=utf8mb4
       - --collation-server=utf8mb4_0900_ai_ci
