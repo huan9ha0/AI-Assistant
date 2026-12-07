@@ -56,50 +56,63 @@ scripts/run-minimal-agent-evaluation.sh run --judge    # 真实模型
 
 ## 跑起来
 
-需要 Docker Compose 2.24.1 或更新版本和可下载镜像的网络。Elasticsearch 构建时会自动下载并校验同版本的 IK 分词包，不用手动准备 ZIP。以下命令从仓库根目录执行。
+在仓库根目录执行。需要 Docker Compose 2.24.1 或更新版本，以及能下载镜像和 IK 分词插件的网络。
+
+### 1. 配置 .env
 
 ```bash
 test -f .env || cp infra/.env.example .env
-# 填写 .env 中的数据库和 Redis 密码，以及内部调用密钥。
-# 完整演示需要 DEEPSEEK_API_KEY 和 DASHSCOPE_API_KEY。
-compose() { docker compose --env-file .env -f infra/compose.yaml "$@"; }
-
-# 只启动并等待 MySQL；空数据卷首次启动时自动建表。
-compose up -d --wait mysql
-
-# 可选：在新建的演示库导入业务样本；已有数据跳过。
-compose exec -T mysql \
-  sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysql --default-character-set=utf8mb4 -uroot' \
-  < demo-data/seed.sql
-
-# 只想启动中间件时用 compose up -d --build；下面显式启动后端及依赖。
-compose up -d --build ai-service
-# 启动完成后检查就绪状态。
-curl -fsS http://127.0.0.1:8103/actuator/health/readiness
 ```
 
-MySQL 使用 [schema.sql](demo-data/schema.sql) 建表；[seed.sql](demo-data/seed.sql) 只用作演示。
+填写下面的配置，不要把密钥提交到仓库：
 
-从旧版 Compose 升级时，沿用已有的根目录 `.env`。MySQL 和 Elasticsearch 的数据卷名称不变，不要运行 `down -v` 或对已有库重复导入样本。
+- 数据库：`DB_PASSWORD` 用于 MySQL 初始化；`SERVICE_DB_PASSWORD` 给后端自己的 `ai_user`，用于保存会话；`AI_INVESTIGATOR_DB_PASSWORD` 给 DBHub 的 `ai_investigator_ro`，只读指定业务表。
+- 其他必填：`REDIS_PASSWORD`、`INTERNAL_CALL_SECRET`。
+- 模型：`DEEPSEEK_API_KEY` 用于对话，`DASHSCOPE_API_KEY` 用于知识库向量检索；体验完整功能请填两项。
 
-### 请求示例
-
-先在当前终端设置和 `.env` 相同的 `INTERNAL_CALL_SECRET`。这些身份头只用于本地模拟可信网关；不要把密钥写进浏览器或把本地演示端口暴露到公网。
+### 2. 启动后端
 
 ```bash
-# 本地首次体验制度问答时，管理员先把仓库内置文档写入知识索引。
-curl -fsS -X POST http://127.0.0.1:8103/api/ai/knowledge/rebuild \
-  -H "X-Internal-Token: $INTERNAL_CALL_SECRET" \
-  -H 'X-Authenticated-User-Id: 1' -H 'X-Authenticated-Role-Id: 1'
+docker compose --env-file .env -f infra/compose.yaml up -d --build ai-service
+```
 
+Compose 会一起启动依赖，首次初始化 MySQL 时自动[建表](demo-data/schema.sql)，Elasticsearch 镜像构建时会自动下载并校验 IK 插件。后端监听 `127.0.0.1:8103`，可访问 [就绪检查](http://127.0.0.1:8103/actuator/health/readiness)。这是独立后端，没有前端页面。
+
+### 试库存查询
+
+只在新建的本地演示库导入[样本数据](demo-data/seed.sql)；已有数据跳过。
+
+```bash
+docker compose --env-file .env -f infra/compose.yaml exec -T mysql \
+  sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysql --default-character-set=utf8mb4 -uroot' \
+  < demo-data/seed.sql
+```
+
+在当前终端设置与 `.env` 相同的 `INTERNAL_CALL_SECRET`，然后发起对话：
+
+```bash
 curl -N -X POST http://127.0.0.1:8103/api/ai/chat \
   -H 'Content-Type: application/json' \
   -H "X-Internal-Token: $INTERNAL_CALL_SECRET" \
   -H 'X-Authenticated-User-Id: 1' -H 'X-Authenticated-Role-Id: 1' \
-  -d '{"message":"盘点发现库存不一致时应该怎么处理？","conversationId":"demo-1","action":"MESSAGE"}'
+  -d '{"message":"查询 SKU 1 在仓库 1 的可用库存。","conversationId":"demo-stock","action":"MESSAGE"}'
 ```
 
-角色 ID：1 管理员 / 2 采购 / 3 销售 / 4 商户。试业务数据查询前需导入样本。
+这些身份头仅用于本地模拟可信网关。角色 ID：1 管理员 / 2 采购 / 3 销售 / 4 商户。不要把密钥写进浏览器或将本地演示端口暴露到公网。
+
+### 试制度问答
+
+首次使用时，用管理员身份把内置文档写入知识索引（不需要导入库存样本）：
+
+```bash
+curl -fsS -X POST http://127.0.0.1:8103/api/ai/knowledge/rebuild \
+  -H "X-Internal-Token: $INTERNAL_CALL_SECRET" \
+  -H 'X-Authenticated-User-Id: 1' -H 'X-Authenticated-Role-Id: 1'
+```
+
+然后复用上面的对话请求，把 `message` 改为「盘点发现库存不一致时应该怎么处理？」，`conversationId` 换成 `demo-policy`。
+
+**从旧版 Compose 升级：**沿用根目录的 `.env`，保留现有数据卷，不要运行 `down -v` 或重复导入样本。
 
 ## 调试
 
