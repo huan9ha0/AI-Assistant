@@ -1,6 +1,6 @@
 # 企业进销存 AI 助手
 
-用自然语言查库存、分析业务数据、查询制度。助手按登录角色限制可见数据，不执行建单、改单或调拨。仓库提供独立的 Spring Boot 后端，可以用本地样本体验，不依赖进销存前端。
+用自然语言查库存、分析业务数据、查询制度。助手按登录角色限制可见数据，不执行建单、改单或调拨。仓库提供独立的 Spring Boot 后端，可以用本地样本体验，不依赖完整的进销存系统。
 
 ## 架构
 
@@ -41,4 +41,17 @@ test -f .env || cp infra/.env.example .env
 docker compose --env-file .env -f infra/compose.yaml up -d --build ai-service
 ```
 
-后端就绪后，按[演示指南](docs/demo-and-evaluation.md)试库存查询或制度问答。
+**3. 体验。** 后端就绪后，在新建的本地演示库导入一次样本，再启动演示页（需要 Node.js 22+）：
+
+```bash
+docker compose --env-file .env -f infra/compose.yaml exec -T mysql \
+  sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysql --default-character-set=utf8mb4 -uroot' \
+  < demo-data/seed.sql
+cd frontend
+npm ci
+npm run demo
+```
+
+打开 [本地演示页](http://127.0.0.1:5173/demo)，在顶部「演示角色」选择管理员、采购管理员、销售或商户。不用输密码，切回原角色能继续该角色在当前标签页的对话。
+
+只对本机和样本库使用演示模式；`npm run dev` 保留原进销存登录，仍需要完整进销存后端。[制度问答和评测](docs/demo-and-evaluation.md)

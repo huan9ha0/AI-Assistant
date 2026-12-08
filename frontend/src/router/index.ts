@@ -173,6 +173,15 @@ const routes: RouteRecordRaw[] = [
   { path: '/:pathMatch(.*)*', component: () => import('@/views/common/NotFoundView.vue') }
 ]
 
+if (import.meta.env.DEV && import.meta.env.MODE === 'demo') {
+  routes.push({
+    path: '/demo',
+    name: 'ai-demo',
+    component: () => import('@/demo/AiDemoView.vue'),
+    meta: { title: 'AI 助手本地演示' }
+  })
+}
+
 const router = createRouter({
   history: createWebHistory(),
   routes
@@ -184,6 +193,7 @@ function firstAccessibleBusinessRoute(roleId: string | number | undefined | null
 }
 
 router.beforeEach(async (to) => {
+  if (to.name === 'ai-demo') return true
   const userStore = useUserStore()
   const publicPages = ['/login', '/register']
   const isPublic = publicPages.includes(to.path)

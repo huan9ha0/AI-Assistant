@@ -8,19 +8,24 @@ import ZhixingIcon from '@/components/ai/ZhixingIcon.vue'
 import { useUserStore } from '@/stores/user'
 import { useAiChat } from './useAiChat'
 
-const suggestions = [
+const props = defineProps<{ demoAccount?: { username: string; question: string } }>()
+const demo = props.demoAccount
+const defaultSuggestions = [
   { icon: 'sales', label: '销售情况', question: '最近一个月销售情况' },
   { icon: 'inventory', label: '库存不足', question: '哪些商品库存不足' },
   { icon: 'purchase', label: '采购成本', question: '采购成本有什么变化' },
   { icon: 'policy', label: '审批制度', question: '采购审批制度有哪些要求？' }
 ] as const
+const suggestions = demo
+  ? [{ icon: 'sales', label: '试问一条', question: demo.question }] as const
+  : defaultSuggestions
 
 const router = useRouter()
 const userStore = useUserStore()
-const account = userStore.user
-const isAdmin = computed(() => userStore.roleId === 1)
-const storageKey = `inventory.zhixing:${account?.id}:${account?.merchantId ?? ''}:${account?.roleId}`
-const { conversations, current, request, selectConversation, removeConversation, send, stop } = useAiChat(storageKey)
+const account = demo ? null : userStore.user
+const isAdmin = computed(() => !demo && userStore.roleId === 1)
+const storageKey = demo ? `inventory.zhixing:demo:${demo.username}` : `inventory.zhixing:${account?.id}:${account?.merchantId ?? ''}:${account?.roleId}`
+const { conversations, current, request, selectConversation, removeConversation, send, stop } = useAiChat(storageKey, demo?.username)
 const input = ref('')
 const textarea = ref<HTMLTextAreaElement>()
 const messageArea = ref<HTMLElement>()
@@ -165,7 +170,7 @@ function logout() {
         </ul>
       </section>
 
-      <el-dropdown class="account-menu" placement="top-start" trigger="click" @visible-change="refreshDiagnostics">
+      <el-dropdown v-if="!demo" class="account-menu" placement="top-start" trigger="click" @visible-change="refreshDiagnostics">
         <button type="button" class="account-button" aria-label="账号菜单">
           <span class="account-avatar"><ZhixingIcon name="user" /></span>
           <span class="account-name">{{ isAdmin ? '管理员' : account?.roleName || '当前账号' }}</span>

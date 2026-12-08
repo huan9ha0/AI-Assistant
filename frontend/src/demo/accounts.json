@@ -1,0 +1,31 @@
+[
+  {
+    "username": "admin",
+    "name": "系统管理员",
+    "userId": 1,
+    "roleId": 1,
+    "question": "查询最近 30 天的销售订单"
+  },
+  {
+    "username": "purchase01",
+    "name": "采购管理员",
+    "userId": 2,
+    "roleId": 2,
+    "question": "查询有哪些在途采购订单"
+  },
+  {
+    "username": "sales01",
+    "name": "销售",
+    "userId": 3,
+    "roleId": 3,
+    "question": "查询最近 30 天的销售订单"
+  },
+  {
+    "username": "merchant01",
+    "name": "商户",
+    "userId": 4,
+    "roleId": 4,
+    "merchantId": 1,
+    "question": "查询最近 30 天的销售订单"
+  }
+]

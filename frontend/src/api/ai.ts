@@ -86,7 +86,7 @@ function handleUnauthorized(message?: string) {
   throw new Error(message || '登录已失效，请重新登录')
 }
 
-function dispatchEvent(event: SseEvent, handlers: AiStreamHandlers) {
+function dispatchEvent(event: SseEvent, handlers: AiStreamHandlers, demo: boolean) {
   switch (event.event) {
     case 'diagnostic':
       handlers.onDiagnostic?.(parseEventData<{ url: string }>(event).url)
@@ -102,7 +102,7 @@ function dispatchEvent(event: SseEvent, handlers: AiStreamHandlers) {
       return
     case 'error': {
       const error = parseEventData<AiStreamError>(event)
-      if (Number(error.code) === 401) handleUnauthorized(error.message)
+      if (!demo && Number(error.code) === 401) handleUnauthorized(error.message)
       handlers.onError?.(error)
       return true
     }
@@ -111,25 +111,36 @@ function dispatchEvent(event: SseEvent, handlers: AiStreamHandlers) {
   }
 }
 
+function demoChatPath(username: string) {
+  return `/api/demo/${encodeURIComponent(username)}/chat`
+}
+
 export const aiApi = {
   diagnostics() {
     return request.get<unknown, AiDiagnosticsStatus>('/api/ai/diagnostics')
   },
   /** 清空指定会话在后端的记忆（消息与摘要），不影响其他会话。 */
-  clearMemory(conversationId: string) {
+  async clearMemory(conversationId: string, demoUsername?: string) {
+    if (demoUsername) {
+      const params = new URLSearchParams({ conversationId })
+      const response = await fetch(`${demoChatPath(demoUsername)}/memory?${params}`, { method: 'DELETE' })
+      if (!response.ok) throw new Error('无法清除演示会话')
+      return
+    }
     return request.delete<void, void>('/api/ai/chat/memory', { params: { conversationId } })
   },
   configureDiagnostics(enabled: boolean) {
     return request.post<unknown, AiDiagnosticsStatus>('/api/ai/diagnostics', { enabled })
   },
-  async chat(data: AiChatRequest, handlers: AiStreamHandlers, signal?: AbortSignal) {
-    const userStore = useUserStore()
-    const response = await fetch('/api/ai/chat', {
+  async chat(data: AiChatRequest, handlers: AiStreamHandlers, signal?: AbortSignal, demoUsername?: string) {
+    const token = demoUsername ? '' : useUserStore().token
+    const path = demoUsername ? demoChatPath(demoUsername) : '/api/ai/chat'
+    const response = await fetch(path, {
       method: 'POST',
       headers: {
         Accept: 'text/event-stream, application/json',
         'Content-Type': 'application/json',
-        ...(userStore.token ? { Authorization: `Bearer ${userStore.token}` } : {})
+        ...(token ? { Authorization: `Bearer ${token}` } : {})
       },
       body: JSON.stringify({ ...data, action: 'MESSAGE' }),
       signal
@@ -141,7 +152,7 @@ export const aiApi = {
     const contentType = response.headers.get('content-type') || ''
     if (!response.ok || !contentType.toLowerCase().startsWith('text/event-stream')) {
       const error = await readError(response)
-      if (response.status === 401 || error.code === 401) {
+      if (!demoUsername && (response.status === 401 || error.code === 401)) {
         handleUnauthorized(error.message)
       }
       throw new Error(error.message || 'AI 客服未返回对话消息，请稍后重试')
@@ -164,7 +175,7 @@ export const aiApi = {
         buffer += decoder.decode(value, { stream: !done })
         const parsed = parseSseEvents(buffer)
         buffer = parsed.remaining
-        if (parsed.events.some((event) => dispatchEvent(event, handlers))) return
+        if (parsed.events.some((event) => dispatchEvent(event, handlers, Boolean(demoUsername)))) return
         if (done) break
       }
     } finally {

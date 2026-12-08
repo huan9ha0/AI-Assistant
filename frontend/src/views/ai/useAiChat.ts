@@ -54,7 +54,7 @@ function safeDiagnosticUrl(value: string) {
   } catch { /* 忽略无效链接。 */ }
 }
 
-export function useAiChat(storageKey: string) {
+export function useAiChat(storageKey: string, demoUsername?: string) {
   const history = ref(readHistory(storageKey))
   const conversations = computed(() => history.value.conversations)
   const current = computed(() => conversations.value.find(({ key }) => key === history.value.selectedKey))
@@ -107,7 +107,7 @@ export function useAiChat(storageKey: string) {
           answer.status = 'error'
           answer.error = error.message || '处理失败，请稍后重试'
         }
-      }, controller.signal)
+      }, controller.signal, demoUsername)
       if (answer.status === 'streaming') answer.status = 'done'
     } catch (error) {
       if (controller.signal.aborted) {
@@ -134,7 +134,7 @@ export function useAiChat(storageKey: string) {
     if (request.value?.key === key) stop()
     if (target.conversationId) {
       try {
-        await aiApi.clearMemory(target.conversationId)
+        await aiApi.clearMemory(target.conversationId, demoUsername)
       } catch { /* 记忆到期会自行清理，删除本地条目优先。 */ }
     }
 

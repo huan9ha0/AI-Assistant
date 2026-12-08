@@ -1,10 +1,12 @@
 # 本地演示与评测
 
-先按 [README](../README.md#快速开始) 启动，确认[后端已就绪](http://127.0.0.1:8103/actuator/health/readiness)。下面是 API 示例，不需要前端。终端中的 `INTERNAL_CALL_SECRET` 应与 `.env` 一致；身份头仅用于本地模拟可信网关，不要把密钥放进浏览器或把端口暴露到公网。
+网页体验和角色切换见 [README 快速开始](../README.md#快速开始)。例如，分别用管理员、销售、商户问「查询最近 30 天的销售订单」，对比全部订单、自己负责的订单和自己商户的订单。
+
+如果只想试 API，先启动后端，确认[后端已就绪](http://127.0.0.1:8103/actuator/health/readiness)。下面是 API 示例，不需要前端。终端中的 `INTERNAL_CALL_SECRET` 应与 `.env` 一致；身份头仅用于本地模拟可信网关，不要把密钥放进浏览器或把端口暴露到公网。
 
 ## 试库存查询
 
-只在新建的本地演示库导入[样本数据](../demo-data/seed.sql)；已有数据跳过。
+只在新建的本地演示库导入[样本数据](../demo-data/seed.sql)；已按 README 导入就跳过。
 
 ```bash
 docker compose --env-file .env -f infra/compose.yaml exec -T mysql \
